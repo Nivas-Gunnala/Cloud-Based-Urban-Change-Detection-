@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: xbd-monitoring
+  labels:
+    app: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: api
+          image: icc-backend:latest
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          env:
+            - name: MODEL_CHECKPOINT
+              value: /app/best_xbd_aid_5layer.pth
+            - name: SEGMENTATION_CHECKPOINT
+              value: /app/best_siamese_damage_segmentation_candidate.pth
+            - name: MODEL_DEVICE
+              value: cpu
+            - name: RESULTS_DIR
+              value: /var/lib/xbd-results
+            - name: AWS_REGION
+              value: ap-south-1
+            - name: S3_BUCKET_NAME
+              value: ""
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /api/status
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          volumeMounts:
+            - name: results
+              mountPath: /var/lib/xbd-results
+      volumes:
+        - name: results
+          persistentVolumeClaim:
+            claimName: results-data
