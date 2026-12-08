@@ -1,0 +1,108 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Private xBD project foundation: ECR repositories, private encrypted S3 bucket, and an unattached least-privilege S3 policy for the future EKS workload.",
+  "Parameters": {
+    "ProjectName": {
+      "Type": "String",
+      "Default": "xbd-monitoring",
+      "Description": "Lowercase project prefix used in resource names.",
+      "AllowedPattern": "^[a-z0-9][a-z0-9-]{2,20}$"
+    }
+  },
+  "Resources": {
+    "BackendRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": { "Fn::Sub": "${ProjectName}-backend" },
+        "ImageScanningConfiguration": { "ScanOnPush": true },
+        "ImageTagMutability": "MUTABLE",
+        "EncryptionConfiguration": { "EncryptionType": "AES256" }
+      }
+    },
+    "FrontendRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": { "Fn::Sub": "${ProjectName}-frontend" },
+        "ImageScanningConfiguration": { "ScanOnPush": true },
+        "ImageTagMutability": "MUTABLE",
+        "EncryptionConfiguration": { "EncryptionType": "AES256" }
+      }
+    },
+    "ProjectDataBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": { "Fn::Sub": "${ProjectName}-${AWS::AccountId}-${AWS::Region}-data" },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            { "ServerSideEncryptionByDefault": { "SSEAlgorithm": "AES256" } }
+          ]
+        }
+      }
+    },
+    "RequireTlsForProjectBucket": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": { "Ref": "ProjectDataBucket" },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                { "Fn::GetAtt": ["ProjectDataBucket", "Arn"] },
+                { "Fn::Sub": "${ProjectDataBucket.Arn}/*" }
+              ],
+              "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+            }
+          ]
+        }
+      }
+    },
+    "ProjectS3AccessPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "Description": "Least-privilege object access for the xBD app after its EKS workload identity is configured.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadWriteOnlyAppObjects",
+              "Effect": "Allow",
+              "Action": ["s3:GetObject", "s3:PutObject"],
+              "Resource": [
+                { "Fn::Sub": "${ProjectDataBucket.Arn}/results/*" }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BackendRepositoryUri": {
+      "Description": "Private ECR repository URI for the Flask API image.",
+      "Value": { "Fn::GetAtt": ["BackendRepository", "RepositoryUri"] }
+    },
+    "FrontendRepositoryUri": {
+      "Description": "Private ECR repository URI for the frontend image.",
+      "Value": { "Fn::GetAtt": ["FrontendRepository", "RepositoryUri"] }
+    },
+    "ProjectDataBucketName": {
+      "Description": "Private bucket for generated analysis artifacts and source crops returned by the results API.",
+      "Value": { "Ref": "ProjectDataBucket" }
+    },
+    "ProjectS3AccessPolicyArn": {
+      "Description": "Attach to a dedicated EKS workload role only after verifying the app uses S3.",
+      "Value": { "Ref": "ProjectS3AccessPolicy" }
+    }
+  }
+}
